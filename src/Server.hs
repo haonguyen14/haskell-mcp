@@ -18,21 +18,21 @@ module Server
 where
 
 import Auth (authMiddleware, fetchJWKS, userCtxKey)
-import qualified Data.Vault.Lazy as VaultL
-import Network.Wai (vault)
-import Servant.Server.Internal (addParameterCheck, withRequest)
 import Control.Applicative ((<|>))
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (FromJSON (parseJSON), KeyValue ((.=)), Result (..), ToJSON (toJSON), Value, fromJSON, object)
 import Data.List (find)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Text (Text, pack, unpack)
+import qualified Data.Vault.Lazy as VaultL
 import GHC.Generics (Generic)
-import System.IO (hPutStrLn, stderr)
 import McpTypes
+import Network.Wai (vault)
 import Prompt (PromptGetParams (..), SomePrompt, callSomePrompt, somePromptMetadata, somePromptName)
 import Resource (ResourceReadParams (..), SomeResource, readSomeResource, someResourceMetadata, someResourceUri)
 import Servant
+import Servant.Server.Internal (addParameterCheck, withRequest)
+import System.IO (hPutStrLn, stderr)
 import Tool (SomeTool, ToolCallParams (..), callSomeTool, someToolMetadata, someToolName)
 import Types (JsonRpcError (..), McpMethod (..), Notification (..), Request (..), Response (..), ResponseError (..), UserCtx, defaultResponse)
 
@@ -70,7 +70,7 @@ data OAuthConfig = OAuthConfig
 
 data MCPRegistry = MCPRegistry
   { serverInfo :: ServerInfo,
-    serverInstruction :: Text,
+    serverInstruction :: Maybe UserCtx -> IO Text,
     prompts :: [SomePrompt],
     tools :: [SomeTool],
     resources :: [SomeResource],
@@ -102,7 +102,7 @@ requestHandler _ _ (McpNotification n) = do
 requestHandler r ctx (McpRequest req) = do
   liftIO $ hPutStrLn stderr $ "[mcp] request method=" <> show (reqMethod req)
   case reqMethod req of
-    Initialize -> ok (initializeMethod r req)
+    Initialize -> liftIO (initializeMethod r ctx req) >>= ok
     ToolsList -> ok (toolsListMethod r req)
     ToolsCall -> liftIO (toolsCallMethod r ctx req) >>= ok
     ResourcesList -> ok (resourcesListMethod r req)
@@ -121,15 +121,17 @@ requestHandler r ctx (McpRequest req) = do
 defaultServerCap :: ServerCap
 defaultServerCap = ServerCap {listChanged = Nothing, subscribe = Nothing}
 
-initializeMethod :: MCPRegistry -> Request -> Response
-initializeMethod r req =
+initializeMethod :: MCPRegistry -> Maybe UserCtx -> Request -> IO Response
+initializeMethod r ctx req =
   case reqParams req of
-    Nothing -> versionError "Missing params"
+    Nothing -> return $ versionError "Missing params"
     Just params -> case fromJSON params of
-      Error _ -> versionError "Invalid params"
+      Error _ -> return $ versionError "Invalid params"
       Success (ClientInitParams clientVersion)
-        | clientVersion == supportedVersion -> successResponse
-        | otherwise -> versionError "Unsupported protocol version"
+        | clientVersion == supportedVersion -> do
+            instruction <- (serverInstruction r) ctx
+            return $ successResponse instruction
+        | otherwise -> return $ versionError "Unsupported protocol version"
   where
     versionError msg =
       Response
@@ -137,11 +139,11 @@ initializeMethod r req =
           resId = reqId req,
           resResult = Left $ ResponseError InvalidParams msg
         }
-    successResponse =
+    successResponse inst =
       mcpServerInitialize
         (reqId req)
         (serverInfo r)
-        (serverInstruction r)
+        inst
         ( catMaybes
             [ if null (prompts r) then Nothing else Just ("prompts", defaultServerCap),
               if null (tools r) then Nothing else Just ("tools", defaultServerCap),

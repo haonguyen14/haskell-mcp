@@ -141,7 +141,7 @@ registry =
             serverVersion = "0.1.0.0",
             serverDescription = "An MCP server written in Haskell"
           },
-      serverInstruction = "Send JSON-RPC requests to /mcp",
+      serverInstruction = \_ -> pure "Send JSON-RPC requests to /mcp",
       prompts = [SomePrompt SummarizePrompt],
       tools = [SomeTool EchoTool, SomeTool AddTool],
       resources = [SomeResource GreetingResource],
