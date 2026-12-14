@@ -21,6 +21,7 @@ import Auth (authMiddleware, fetchJWKS, userCtxKey)
 import Control.Applicative ((<|>))
 import Control.Monad.IO.Class (liftIO)
 import Data.Aeson (FromJSON (parseJSON), KeyValue ((.=)), Result (..), ToJSON (toJSON), Value, fromJSON, object)
+import Data.Aeson.Key (fromText)
 import Data.List (find)
 import Data.Maybe (catMaybes, fromMaybe)
 import Data.Text (Text, pack, unpack)
@@ -102,6 +103,7 @@ requestHandler _ _ (McpNotification n) = do
 requestHandler r ctx (McpRequest req) = do
   liftIO $ hPutStrLn stderr $ "[mcp] request method=" <> show (reqMethod req)
   case reqMethod req of
+    ServerDiscover -> liftIO (discoverMethod r ctx req) >>= ok
     Initialize -> liftIO (initializeMethod r ctx req) >>= ok
     ToolsList -> ok (toolsListMethod r req)
     ToolsCall -> liftIO (toolsCallMethod r ctx req) >>= ok
@@ -127,11 +129,7 @@ initializeMethod r ctx req =
     Nothing -> return $ versionError "Missing params"
     Just params -> case fromJSON params of
       Error _ -> return $ versionError "Invalid params"
-      Success (ClientInitParams clientVersion)
-        | clientVersion == supportedVersion -> do
-            instruction <- (serverInstruction r) ctx
-            return $ successResponse instruction
-        | otherwise -> return $ versionError "Unsupported protocol version"
+      Success (ClientInitParams _) -> successResponse <$> serverInstruction r ctx
   where
     versionError msg =
       Response
@@ -144,12 +142,26 @@ initializeMethod r ctx req =
         (reqId req)
         (serverInfo r)
         inst
-        ( catMaybes
-            [ if null (prompts r) then Nothing else Just ("prompts", defaultServerCap),
-              if null (tools r) then Nothing else Just ("tools", defaultServerCap),
-              if null (resources r) then Nothing else Just ("resources", defaultServerCap)
-            ]
-        )
+        (serverCapabilities r)
+
+serverCapabilities :: MCPRegistry -> [(Text, ServerCap)]
+serverCapabilities r =
+  catMaybes
+    [ if null (prompts r) then Nothing else Just ("prompts", defaultServerCap),
+      if null (tools r) then Nothing else Just ("tools", defaultServerCap),
+      if null (resources r) then Nothing else Just ("resources", defaultServerCap)
+    ]
+
+discoverMethod :: MCPRegistry -> Maybe UserCtx -> Request -> IO Response
+discoverMethod r ctx req = do
+  instruction <- serverInstruction r ctx
+  return $ defaultResponse (reqId req) $
+    object
+      [ "supportedVersions" .= [supportedVersion],
+        "capabilities" .= object [fromText name .= cap | (name, cap) <- serverCapabilities r],
+        "_meta" .= object ["io.modelcontextprotocol/serverInfo" .= serverInfo r],
+        "instructions" .= instruction
+      ]
 
 resourcesListMethod :: MCPRegistry -> Request -> Response
 resourcesListMethod r req =

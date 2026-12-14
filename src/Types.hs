@@ -47,6 +47,7 @@ instance FromJSON RequestId where
 
 data McpMethod
   = Initialize
+  | ServerDiscover
   | ToolsList
   | ToolsCall
   | ResourcesList
@@ -57,6 +58,7 @@ data McpMethod
   deriving (Eq, Show)
 
 instance ToJSON McpMethod where
+  toJSON ServerDiscover = toJSON ("server/discover" :: Text)
   toJSON Initialize = toJSON ("initialize" :: Text)
   toJSON ToolsList = toJSON ("tools/list" :: Text)
   toJSON ToolsCall = toJSON ("tools/call" :: Text)
@@ -67,6 +69,7 @@ instance ToJSON McpMethod where
   toJSON (UnknownMethod m) = toJSON m
 
 instance FromJSON McpMethod where
+  parseJSON (String "server/discover") = pure ServerDiscover
   parseJSON (String "initialize") = pure Initialize
   parseJSON (String "tools/list") = pure ToolsList
   parseJSON (String "tools/call") = pure ToolsCall
