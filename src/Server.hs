@@ -27,6 +27,7 @@ import Data.Maybe (catMaybes, fromMaybe)
 import Data.Text (Text, pack, unpack)
 import qualified Data.Vault.Lazy as VaultL
 import GHC.Generics (Generic)
+import McpTransport (mcpTransport)
 import McpTypes
 import Network.Wai (vault)
 import Prompt (PromptGetParams (..), SomePrompt, callSomePrompt, somePromptMetadata, somePromptName)
@@ -249,11 +250,13 @@ toolsCallMethod r ctx req =
         }
 
 initApplication :: MCPRegistry -> IO Application
-initApplication r = case oauthConfig r of
-  Nothing ->
-    return $ serve (Proxy :: Proxy API) (mcpHandlers r)
-  Just cfg -> do
-    hPutStrLn stderr $ "[server] fetching JWKS from " <> unpack (issueUrl cfg)
-    jwks <- fetchJWKS (issueUrl cfg)
-    hPutStrLn stderr "[server] JWKS fetched ok"
-    return $ authMiddleware jwks (audience cfg) (serve (Proxy :: Proxy API) (mcpHandlers r))
+initApplication r = do
+  let app = serve (Proxy :: Proxy API) (mcpHandlers r)
+  authenticated <- case oauthConfig r of
+    Nothing -> pure app
+    Just cfg -> do
+      hPutStrLn stderr $ "[server] fetching JWKS from " <> unpack (issueUrl cfg)
+      jwks <- fetchJWKS (issueUrl cfg)
+      hPutStrLn stderr "[server] JWKS fetched ok"
+      pure $ authMiddleware jwks (audience cfg) app
+  pure $ mcpTransport authenticated
